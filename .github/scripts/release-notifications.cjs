@@ -221,23 +221,30 @@ async function announcement(repo, release, core) {
   const emoji = process.env.RELEASE_MESSAGE_TITLE_EMOJI?.trim()
   const notes = release.body || ''
   const { headline, highlights } = await releaseCopy(notes, core)
-  const label = [emoji, product, version].filter(Boolean).join(' ')
-  const title = headline ? label + ' — ' + headline : label + ' is here!'
-  const blocks = [{ type: 'header', text: { type: 'plain_text', text: title.slice(0, 150), emoji: true } }]
+  const identity = product + ' ' + version
+  const title = headline ? identity + ' — ' + headline : identity + ' is here!'
+  const shortcode = emoji?.match(/^:([\w+-]+):$/)
+  const titleElements = []
+  if (shortcode) titleElements.push({ type: 'emoji', name: shortcode[1] })
+
+  const prefix = shortcode ? ' ' : emoji ? emoji + ' ' : ''
+  titleElements.push({ type: 'text', text: prefix + title, style: { bold: true } })
+  const elements = [{ type: 'rich_text_section', elements: titleElements }]
 
   if (highlights.length) {
-    blocks.push({ type: 'rich_text', elements: [{
+    elements.push({
       type: 'rich_text_list', style: 'bullet',
       elements: highlights.map(text => ({ type: 'rich_text_section', elements: [{ type: 'text', text }] })),
-    }] })
+    })
   }
 
+  const blocks = [{ type: 'rich_text', elements }]
   if (notes.trim()) blocks.push(notesContainer(notes, highlights.length > 0))
 
   const releaseLink = '<' + release.html_url + '|View full release notes on GitHub>'
   blocks.push({ type: 'section', text: { type: 'mrkdwn', text: releaseLink } })
 
-  return { text: [escape(title), ...highlights.map(text => '• ' + escape(text)), releaseLink].filter(Boolean).join('\n'), blocks }
+  return { text: [escape(title), ...highlights.map(text => '• ' + escape(text)), releaseLink].join(' '), blocks }
 }
 
 /** Send a Slack request and surface API errors without logging credentials. */
