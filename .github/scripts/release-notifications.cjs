@@ -360,6 +360,31 @@ async function syncDetails(directory) {
     : '\n\nNo downstream pull requests were needed.'
 }
 
+/**
+ * Format the results from a single wg-scripts deployment attempt.
+ * @param {string} directory Downloaded artifact directory.
+ * @returns {Promise<string>} Counts and per-Pi outcomes for the thread reply.
+ * @throws {Error} If the report is unreadable or a row lacks a Pi name and result.
+ */
+async function piDeploymentDetails(directory) {
+  const report = await readFile(join(directory, 'results.tsv'), 'utf8')
+  const deployed = []
+  const failures = []
+  for (const line of report.trimEnd().split('\n')) {
+    const fields = /^([A-Za-z0-9_-]{1,64})\t([^\t\r\n]{1,200})$/.exec(line)
+    if (!fields) throw new Error('Invalid Pi deployment result')
+
+    const [, name, result] = fields
+    if (result === 'OK') deployed.push(name)
+    else failures.push('• ' + name + ' — ' + escape(result))
+  }
+
+  const lines = ['*Deployed to ' + deployed.length + ' of ' + (deployed.length + failures.length) + ' Pis*']
+  if (deployed.length) lines.push('Succeeded: ' + deployed.join(', '))
+  if (failures.length) lines.push('Failed:', ...failures)
+  return lines.join('\n')
+}
+
 /** Identify the release and material jobs from a completed workflow attempt. */
 async function workflowOutcome(github, repo, run) {
   const { data: latest } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: run.id })
@@ -388,7 +413,22 @@ async function workflowOutcome(github, repo, run) {
       const publication = /^(?:publish|push) (?:.* )?(?:image|package|wheel|artifact)s?\b/i.test(step.name)
       if (embeddedBuild || publication) replies.push(stageReply(run, job, step))
     }
-    replies.push(stageReply(run, job))
+    const reply = stageReply(run, job)
+    if (repo.owner === 'worganisation' && repo.repo === 'wg-scripts' && run.name === 'Deploy Release'
+      && run.event === 'release' && job.name === 'Deploy' && !reply.skipped) {
+      const link = '\n<' + (job.html_url || run.html_url) + '|View workflow log>'
+      if (process.env.PI_RESULTS_DIR) {
+        try {
+          const details = await piDeploymentDetails(process.env.PI_RESULTS_DIR)
+          reply.text = details + (job.conclusion === 'success' ? link : '\n' + reply.text)
+        } catch {
+          reply.text += '\nThe per-Pi results could not be read. See the deployment log.'
+        }
+      } else {
+        reply.text += '\nPer-Pi results are unavailable for this attempt.'
+      }
+    }
+    replies.push(reply)
   }
   if (!material.length) replies.push(stageReply(run, { name: run.name, conclusion: run.conclusion }))
   // Sync Repos has one material job, so its artifact describes the first reply.
