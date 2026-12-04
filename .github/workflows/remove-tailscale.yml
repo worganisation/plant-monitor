@@ -1,0 +1,34 @@
+---
+name: Remove Tailscale from GrowPi
+
+on:
+  push:
+    branches: [ops/remove-tailscale-growpi]
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    if: github.actor == 'worgarside' && github.triggering_actor == 'worgarside'
+    environment: production-deploy
+    runs-on: [self-hosted, linux, x64, cc, iac, opentofu]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up verified LAN SSH
+        id: ssh
+        uses: worganisation/github-config-files/actions/lan-ssh@ff2bdafb7120c951c6dfa6d968e1e4a69b9092ec
+        with:
+          private-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          known-hosts: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+      - name: Purge Tailscale and verify LAN access
+        env:
+          SSH_CONFIG: ${{ steps.ssh.outputs.config }}
+        run: |
+          set -euo pipefail
+
+          ssh -F "$SSH_CONFIG" worgarside@10.0.0.53 'sudo -n sh -s -- growpi' < .github/scripts/purge-tailscale.sh
+          ssh -F "$SSH_CONFIG" worgarside@10.0.0.53 'python3 -' < .github/scripts/scrub-tailscale-history.py
